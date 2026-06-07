@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/controlpanel.tsx","./src/components/evacuationchart.tsx","./src/components/floorcanvas.tsx","./src/components/resultmodal.tsx","./src/data/floorplan.ts","./src/utils/simulation.ts"],"version":"5.9.3"}
