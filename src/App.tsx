@@ -1,24 +1,34 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import FloorCanvas from './components/FloorCanvas';
-import ControlPanel from './components/ControlPanel';
-import ResultModal from './components/ResultModal';
-import { SimulationConfig, Person } from './types';
-import { DEFAULT_CONFIG, EXITS } from './data/floorPlan';
-import { generatePeople, updatePersonPosition, getExitCenter, getDistance } from './utils/simulation';
-import './App.css';
+import { useState, useEffect, useRef, useCallback } from "react";
+import FloorCanvas from "./components/FloorCanvas";
+import ControlPanel from "./components/ControlPanel";
+import ResultModal from "./components/ResultModal";
+import { SimulationConfig, Person } from "./types";
+import { DEFAULT_CONFIG, EXITS } from "./data/floorPlan";
+import {
+  generatePeople,
+  updatePersonPosition,
+  getPeopleAtExit,
+  getExitCenter,
+  getDistance,
+} from "./utils/simulation";
+import "./App.css";
 
 const FRAME_INTERVAL = 1000 / 60;
 
 function App() {
   const [config, setConfig] = useState<SimulationConfig>(DEFAULT_CONFIG);
-  const [status, setStatus] = useState<'idle' | 'running' | 'paused' | 'finished'>('idle');
+  const [status, setStatus] = useState<
+    "idle" | "running" | "paused" | "finished"
+  >("idle");
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
   const [showResult, setShowResult] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
 
   const peopleRef = useRef<Person[]>([]);
   const simTimeRef = useRef(0);
-  const exitStatsRef = useRef<Record<string, { count: number; times: number[] }>>({});
+  const exitStatsRef = useRef<
+    Record<string, { count: number; times: number[] }>
+  >({});
   const exitTokensRef = useRef<Record<string, number>>({});
   const progressDataRef = useRef<{ time: number; count: number }[]>([]);
   const progressTimerRef = useRef(0);
@@ -60,8 +70,8 @@ function App() {
     progressDataRef.current = [{ time: 0, count: 0 }];
     progressTimerRef.current = 0;
     setShowResult(false);
-    setStatus('idle');
-    setRenderTick(t => t + 1);
+    setStatus("idle");
+    setRenderTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
@@ -75,7 +85,7 @@ function App() {
     const newSimTime = simTimeRef.current + dt;
     simTimeRef.current = newSimTime;
 
-    const people = peopleRef.current;
+    let people = [...peopleRef.current];
     const tokens = { ...exitTokensRef.current };
 
     for (const exit of EXITS) {
@@ -85,79 +95,93 @@ function App() {
       }
     }
 
-    const nonEvacuated = people.filter(p => !p.evacuated);
-
-    nonEvacuated.sort((a, b) => {
-      const exitA = EXITS.find(e => e.id === a.targetExitId);
-      const exitB = EXITS.find(e => e.id === b.targetExitId);
-      if (!exitA || !exitB) return 0;
-      const centerA = getExitCenter(exitA);
-      const centerB = getExitCenter(exitB);
-      const distA = getDistance({ x: a.x, y: a.y }, centerA);
-      const distB = getDistance({ x: b.x, y: b.y }, centerB);
-      return distA - distB;
-    });
-
-    const updatedPeople = [...people];
     const personIndexMap = new Map<number, number>();
-    updatedPeople.forEach((p, i) => personIndexMap.set(p.id, i));
+    people.forEach((p, i) => personIndexMap.set(p.id, i));
 
-    for (const person of nonEvacuated) {
-      const exitId = person.targetExitId;
-      const exitToken = tokens[exitId] || 0;
-
-      const result = updatePersonPosition(
-        person,
+    for (let i = 0; i < people.length; i++) {
+      if (people[i].evacuated) continue;
+      people[i] = updatePersonPosition(
+        people[i],
         deltaTime,
         simSpeed,
         EXITS,
-        people,
-        exitRate,
         newSimTime,
-        exitToken
       );
+    }
 
-      const idx = personIndexMap.get(person.id);
-      if (idx !== undefined) {
-        updatedPeople[idx] = result.person;
-      }
+    for (const exit of EXITS) {
+      const exitId = exit.id;
+      let exitToken = tokens[exitId] || 0;
 
-      if (result.evacuated) {
-        tokens[exitId] = exitToken - 1;
-        if (exitStatsRef.current[exitId]) {
-          exitStatsRef.current[exitId].count++;
-          exitStatsRef.current[exitId].times.push(newSimTime);
+      const peopleAtExit = getPeopleAtExit(people, exitId, EXITS);
+
+      for (const person of peopleAtExit) {
+        if (exitToken >= 1) {
+          const idx = personIndexMap.get(person.id);
+          if (idx !== undefined) {
+            people[idx] = { ...people[idx], evacuated: true };
+            exitToken -= 1;
+
+            if (exitStatsRef.current[exitId]) {
+              exitStatsRef.current[exitId].count++;
+              exitStatsRef.current[exitId].times.push(newSimTime);
+            }
+          }
+        } else {
+          break;
         }
       }
+
+      tokens[exitId] = exitToken;
     }
 
     exitTokensRef.current = tokens;
-    peopleRef.current = updatedPeople;
+    peopleRef.current = people;
+
+    (window as any).__debug_sim = {
+      time: newSimTime,
+      tokens: { ...tokens },
+      totalPeople: people.length,
+      evacuatedCount: people.filter((p) => p.evacuated).length,
+      nonEvacuatedCount: people.filter((p) => !p.evacuated).length,
+      exit1People: people.filter(
+        (p) => !p.evacuated && p.targetExitId === "exit1",
+      ).length,
+      exit2People: people.filter(
+        (p) => !p.evacuated && p.targetExitId === "exit2",
+      ).length,
+      exit1Queue: getPeopleAtExit(people, "exit1", EXITS).length,
+      exit2Queue: getPeopleAtExit(people, "exit2", EXITS).length,
+    };
 
     progressTimerRef.current++;
     if (progressTimerRef.current >= 10) {
       progressTimerRef.current = 0;
-      const evacuatedCount = updatedPeople.filter(p => p.evacuated).length;
+      const evacuatedCount = people.filter((p) => p.evacuated).length;
       progressDataRef.current.push({ time: newSimTime, count: evacuatedCount });
     }
 
-    const totalCount = updatedPeople.length;
-    const evacuatedCount = updatedPeople.filter(p => p.evacuated).length;
-    if (totalCount > 0 && evacuatedCount >= totalCount && statusRef.current === 'running') {
-      statusRef.current = 'finished';
-      setStatus('finished');
+    const totalCount = people.length;
+    const evacuatedCount = people.filter((p) => p.evacuated).length;
+    if (
+      totalCount > 0 &&
+      evacuatedCount >= totalCount &&
+      statusRef.current === "running"
+    ) {
+      statusRef.current = "finished";
+      setStatus("finished");
       progressDataRef.current.push({ time: newSimTime, count: evacuatedCount });
       setShowResult(true);
     }
   }, []);
 
   useEffect(() => {
-    if (status !== 'running') return;
+    if (status !== "running") return;
 
     lastFrameTimeRef.current = performance.now();
 
     const animate = () => {
-      if (statusRef.current !== 'running') return;
+      if (statusRef.current !== "running") return;
 
       const now = performance.now();
       const deltaTime = (now - lastFrameTimeRef.current) / 1000;
@@ -165,7 +189,7 @@ function App() {
 
       if (deltaTime > 0 && deltaTime < 2) {
         updateSimulation(deltaTime);
-        setRenderTick(t => t + 1);
+        setRenderTick((t) => t + 1);
       }
 
       animationRef.current = window.setTimeout(animate, FRAME_INTERVAL);
@@ -182,14 +206,14 @@ function App() {
   }, [status, updateSimulation]);
 
   const handleStart = () => {
-    if (status === 'idle' || status === 'paused') {
-      setStatus('running');
+    if (status === "idle" || status === "paused") {
+      setStatus("running");
     }
   };
 
   const handlePause = () => {
-    if (status === 'running') {
-      setStatus('paused');
+    if (status === "running") {
+      setStatus("paused");
     }
   };
 
@@ -219,7 +243,7 @@ function App() {
   const exitStats = exitStatsRef.current;
   const progressData = progressDataRef.current;
   const totalPeople = people.length;
-  const evacuatedCount = people.filter(p => p.evacuated).length;
+  const evacuatedCount = people.filter((p) => p.evacuated).length;
 
   return (
     <div className="app-container">
@@ -235,10 +259,10 @@ function App() {
           </div>
           <div className="canvas-footer">
             <span className={`status-badge status-${status}`}>
-              {status === 'idle' && '准备就绪'}
-              {status === 'running' && '疏散进行中...'}
-              {status === 'paused' && '已暂停'}
-              {status === 'finished' && '疏散完成'}
+              {status === "idle" && "准备就绪"}
+              {status === "running" && "疏散进行中..."}
+              {status === "paused" && "已暂停"}
+              {status === "finished" && "疏散完成"}
             </span>
             <span className="people-count">
               剩余人员: {totalPeople - evacuatedCount} 人
